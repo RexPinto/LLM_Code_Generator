@@ -179,14 +179,31 @@ def push_files_to_repo(repo_name, files, round_num):
 
 # -----------------------------------------------
 
+# Replace your write_code_with_llm function with this:
 
 def write_code_with_llm(data: dict):
+    # Process attachments to make them usable
+    attachment_info = ""
+    if data.get("attachments"):
+        attachment_info = "\n\nATTACHMENTS PROVIDED:\n"
+        for att in data["attachments"]:
+            attachment_info += f"- File: {att['name']}\n"
+            attachment_info += f"  URL: {att['url']}\n"
+            attachment_info += f"  Use this URL directly in your HTML with <img src=\"{att['url']}\" alt=\"{att['name']}\">\n"
+    
     prompt = f"""You are a code generator. Build a minimal app, initialize it with a professional README.md, and add an MIT License.
 Create the app based on the following tasks and build it completely on the frontend.
 
 Task: {data["brief"]}
-Attachments: {data["attachments"]}
 Requirements: {data["checks"]}
+
+{attachment_info}
+
+IMPORTANT ABOUT ATTACHMENTS:
+- If attachments are provided above, use the URLs DIRECTLY in your HTML
+- Example: <img src="URL_FROM_ABOVE" alt="background" style="...">
+- For background images, use: style="background-image: url('URL_FROM_ABOVE');"
+- The URLs are already accessible, just use them as-is
 
 This app will be deployed on GitHub Pages. Therefore:
 - Only generate frontend code (HTML, JavaScript, CSS, README.md, LICENSE)
@@ -217,6 +234,10 @@ FILE: script.js
 ```javascript
 javascript content here
 ```
+FILE: style.css
+```css
+css content here
+```
 FILE: README.md
 ```markdown
 readme content here
@@ -230,6 +251,7 @@ Important:
 - Start each file with "FILE: filename"
 - Put code inside triple backticks with proper language tags
 - Include ALL files needed to complete the task
+- USE THE ATTACHMENT URLS DIRECTLY in your HTML/CSS code
 """
 
     print("🧠 Requesting code generation from Gemini...")
@@ -249,6 +271,102 @@ Important:
         
         print(f"✅ Generated {len(files)} files")
         return files
+    except Exception as e:
+        print(f"❌ Gemini error: {e}")
+        return []
+
+
+# -----------------------------------------------
+
+def update_code_with_llm(data: dict, existing_files: dict):
+    """Generate updated code based on existing files and new requirements"""
+    
+    # Build context with existing files
+    file_context = ""
+    for filename, content in existing_files.items():
+        file_context += f"\n--- Current {filename} ---\n```\n{content}\n```\n"
+    
+    # Process attachments
+    attachment_info = ""
+    if data.get("attachments"):
+        attachment_info = "\n\nNEW ATTACHMENTS PROVIDED:\n"
+        for att in data["attachments"]:
+            attachment_info += f"- File: {att['name']}\n"
+            attachment_info += f"  URL: {att['url']}\n"
+            attachment_info += f"  Use this URL directly: <img src=\"{att['url']}\" alt=\"{att['name']}\">\n"
+    
+    prompt = f"""You are a code generator. Update the existing frontend app based on new requirements.
+
+Task: {data["brief"]}
+Requirements: {data["checks"]}
+
+{attachment_info}
+
+EXISTING CODE:
+{file_context}
+
+Instructions:
+- Modify the existing files based on the new task requirements
+- If attachments are provided, USE THE URLS DIRECTLY in your HTML/CSS
+- Keep all existing functionality working
+- Add new features as requested
+- Update README.md to document the changes made
+- Generate complete, working code for ALL files (even if some didn't change)
+
+This app is deployed on GitHub Pages:
+- Only frontend code (HTML, JavaScript, CSS)
+- All logic in JavaScript
+- Main entry: index.html
+
+Format your response EXACTLY as follows (no JSON, no extra text):
+
+FILE: index.html
+```html
+updated html content
+```
+FILE: script.js
+```javascript
+updated js content
+```
+FILE: style.css
+```css
+updated css content
+```
+FILE: README.md
+```markdown
+updated readme with changes documented
+```
+FILE: LICENSE
+```text
+MIT License content
+```
+
+Important:
+- Start each file with "FILE: filename"
+- Put code inside triple backticks
+- Include ALL files that exist in the repo
+- USE ATTACHMENT URLS DIRECTLY if provided
+"""
+
+    print("🧠 Requesting code update from Gemini...")
+    
+    try:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        response = client.models.generate_content(
+            model="gemini-2.0-flash-exp",
+            contents=prompt
+        )
+        
+        files = []
+        pattern = r'FILE:\s*(.+?)\s*\n```(?:\w+)?\s*\n(.*?)\n```'
+        matches = re.findall(pattern, response.text, re.DOTALL)
+        
+        for filename, content in matches:
+            files.append({"name": filename.strip(), "content": content.strip()})
+        
+        print(f"✅ Generated {len(files)} updated files")
+        return files
+        
     except Exception as e:
         print(f"❌ Gemini error: {e}")
         return []
@@ -299,87 +417,6 @@ def get_all_files_from_github(repo_name, branch="main"):
     
     print(f"📂 Total files fetched: {len(files)}")
     return files
-
-
-# -----------------------------------------------
-
-
-def update_code_with_llm(data: dict, existing_files: dict):
-    """Generate updated code based on existing files and new requirements"""
-    
-    # Build context with existing files
-    file_context = ""
-    for filename, content in existing_files.items():
-        file_context += f"\n--- Current {filename} ---\n```\n{content}\n```\n"
-    
-    prompt = f"""You are a code generator. Update the existing frontend app based on new requirements.
-
-Task: {data["brief"]}
-Attachments: {data["attachments"]}
-Requirements: {data["checks"]}
-
-EXISTING CODE:
-{file_context}
-
-Instructions:
-- Modify the existing files based on the new task requirements
-- Keep all existing functionality working
-- Add new features as requested
-- Update README.md to document the changes made
-- Generate complete, working code for ALL files (even if some didn't change)
-
-This app is deployed on GitHub Pages:
-- Only frontend code (HTML, JavaScript, CSS)
-- All logic in JavaScript
-- Main entry: index.html
-
-Format your response EXACTLY as follows (no JSON, no extra text):
-
-FILE: index.html
-```html
-updated html content
-```
-FILE: script.js
-```javascript
-updated js content
-```
-FILE: README.md
-```markdown
-updated readme with changes documented
-```
-FILE: LICENSE
-```text
-MIT License content
-```
-
-Important:
-- Start each file with "FILE: filename"
-- Put code inside triple backticks
-- Include ALL files that exist in the repo
-"""
-
-    print("🧠 Requesting code update from Gemini...")
-    
-    try:
-        client = genai.Client(api_key=GEMINI_API_KEY)
-        response = client.models.generate_content(
-            model="gemini-2.0-flash-exp",
-            contents=prompt
-        )
-        
-        files = []
-        pattern = r'FILE:\s*(.+?)\s*\n```(?:\w+)?\s*\n(.*?)\n```'
-        matches = re.findall(pattern, response.text, re.DOTALL)
-        
-        for filename, content in matches:
-            files.append({"name": filename.strip(), "content": content.strip()})
-        
-        print(f"✅ Generated {len(files)} updated files")
-        return files
-        
-    except Exception as e:
-        print(f"❌ Gemini error: {e}")
-        return []
 
 
 # -----------------------------------------------
